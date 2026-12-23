@@ -1,4 +1,3 @@
-
 #ifndef BOARD_H
 #define BOARD_H
 
@@ -6,13 +5,43 @@
 #include <chrono>
 #include <mutex>
 #include "newTile.h"
-#include <windows.h>
 #include <iostream>
 #include <iomanip>
 
-const int BLACK_BACKGROUND = 0x0007 | 0x0008;
-const int GREY_BACKGROUND = 0x0080;
-const int WHITE_BACKGROUND = 0x0070 | 0x0080;
+#ifdef _WIN32
+    #include <windows.h>
+    #include <io.h>
+    #include <fcntl.h>
+    const int BLACK_BACKGROUND = 0x0007 | 0x0008;
+    const int GREY_BACKGROUND = 0x0080;
+    const int WHITE_BACKGROUND = 0x0070 | 0x0080;
+#else
+    #include <termios.h>
+    #include <unistd.h>
+    #include <cstdio>
+
+    // Cross-platform color codes mapped to match Windows attributes
+    const int BLACK_BACKGROUND  = 1;
+    const int GREY_BACKGROUND   = 2;
+    const int WHITE_BACKGROUND  = 3;
+    const int BACKGROUND_RED    = 4;
+    const int BACKGROUND_BLUE   = 5;
+    const int VALID_MOVE_COLOR  = 6;
+    const int BANNER_COLOR      = 7;
+    const int MENU_SELECT_COLOR = 23;
+    const int MENU_NORMAL_COLOR = 15;
+
+    enum LinuxKey {
+        KEY_NONE = 0,
+        KEY_UP,
+        KEY_DOWN,
+        KEY_LEFT,
+        KEY_RIGHT,
+        KEY_SPACE,
+        KEY_ENTER,
+        KEY_ESC
+    };
+#endif
 
 class board
 {
@@ -36,24 +65,67 @@ private:
 	int selectedPos;
 	int lastMoveStart, lastMoveEnd;
 	Type lastPiece;
+
+#ifdef _WIN32
 	HANDLE console_color;
 
 	void ShowConsoleCursor(bool showFlag) {
-		//-------do not change-------
-		//hides the cursor, use only once at program start
 		HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
-		CONSOLE_CURSOR_INFO     cursorInfo;
+		CONSOLE_CURSOR_INFO cursorInfo;
 		GetConsoleCursorInfo(out, &cursorInfo);
-		cursorInfo.bVisible = showFlag; // set the cursor visibility
+		cursorInfo.bVisible = showFlag;
 		SetConsoleCursorInfo(out, &cursorInfo);
 	}
 	BOOL gotoxy(const WORD x, const WORD y) {
-		//-------do not change-------
 		COORD xy;
 		xy.X = x;
 		xy.Y = y;
 		return SetConsoleCursorPosition(GetStdHandle(STD_OUTPUT_HANDLE), xy);
 	}
+	void setColor(int color) {
+		SetConsoleTextAttribute(GetStdHandle(STD_OUTPUT_HANDLE), color);
+	}
+#else
+	void ShowConsoleCursor(bool showFlag) {
+		wcout << (showFlag ? L"\033[?25h" : L"\033[?25l") << flush;
+	}
+	void gotoxy(int x, int y) {
+		wcout << L"\033[" << (y + 1) << L";" << (x + 1) << L"H" << flush;
+	}
+	void setColor(int color) {
+		switch (color) {
+		case BLACK_BACKGROUND:
+			wcout << L"\033[0;37;40m"; // White text on Black background
+			break;
+		case GREY_BACKGROUND:
+			wcout << L"\033[0;30;100m"; // Black pieces on Dark Grey square
+			break;
+		case WHITE_BACKGROUND:
+			wcout << L"\033[0;30;47m"; // Black pieces on White/Light-Grey square
+			break;
+		case BACKGROUND_RED:
+			wcout << L"\033[0;97;41m"; // Bright white text on Red cursor
+			break;
+		case BACKGROUND_BLUE:
+			wcout << L"\033[0;97;44m"; // Bright white text on Blue cursor
+			break;
+		case VALID_MOVE_COLOR:
+			wcout << L"\033[0;30;43m"; // Black text on Yellow valid-move highlight
+			break;
+		case BANNER_COLOR:
+			wcout << L"\033[1;97;44m"; // Bold white text on Blue banner
+			break;
+		case MENU_SELECT_COLOR:
+			wcout << L"\033[1;97;44m"; // Highlighted menu item
+			break;
+		case MENU_NORMAL_COLOR:
+		default:
+			wcout << L"\033[0m";        // Reset to default terminal colors
+			break;
+		}
+	}
+#endif
+
 	wstring convertPosToString(int position) {
 		string row = "ABCDEFGH";
 		string column = "12345678";
@@ -93,15 +165,15 @@ private:
 		bool boundsValid = false;
 		boundsValid = (currentPos + offset < tileVec.size()) && (currentPos + offset > -1);
 
-		if (offset == 1 || offset == -1) {									// if going left-right check to avoid wrapping
+		if (offset == 1 || offset == -1) {
 			boundsValid = (currentPos % boardWidth + offset < boardWidth
 				&& currentPos% boardWidth + offset > -1)
 				? boundsValid : false;
 		}
-		else if (offset == boardWidth + 1 || offset == -boardWidth + 1) {	// Right side diagonals
+		else if (offset == boardWidth + 1 || offset == -boardWidth + 1) {
 			boundsValid = (currentPos % boardWidth != boardWidth - 1) ? boundsValid : false;
 		}
-		else if (offset == -boardWidth - 1 || offset == boardWidth - 1) {	// Left side diagonals
+		else if (offset == -boardWidth - 1 || offset == boardWidth - 1) {
 			boundsValid = (currentPos % boardWidth != 0) ? boundsValid : false;
 		}
 		return boundsValid;
@@ -142,8 +214,8 @@ private:
 			for (int movePos : tileVec.at(piecePos).getMovement()) {
 				if (checkBounds(movePos, piecePos) && tileVec.at(piecePos).getType() == pawn) {
 					if (tileVec.at(movePos + piecePos).getType() == king ||
-						tileVec.at(movePos + piecePos).getType() == blank &&
-						tileVec.at(movePos + piecePos).getTeam() != tileVec.at(piecePos).getTeam()) {
+						(tileVec.at(movePos + piecePos).getType() == blank &&
+						tileVec.at(movePos + piecePos).getTeam() != tileVec.at(piecePos).getTeam())) {
 						updatedThreat.push_back(movePos + piecePos);
 					}
 				}
@@ -169,8 +241,8 @@ private:
 			for (int movePos : tileVec.at(piecePos).getMovement()) {
 				if (checkBounds(movePos, piecePos) && tileVec.at(piecePos).getType() == pawn) {
 					if (tileVec.at(movePos + piecePos).getType() == king ||
-						tileVec.at(movePos + piecePos).getType() == blank &&
-						tileVec.at(movePos + piecePos).getTeam() != tileVec.at(piecePos).getTeam()) {
+						(tileVec.at(movePos + piecePos).getType() == blank &&
+						tileVec.at(movePos + piecePos).getTeam() != tileVec.at(piecePos).getTeam())) {
 						updatedThreat.push_back(movePos + piecePos);
 					}
 				}
@@ -258,7 +330,7 @@ private:
 					}
 					else {
 						valid = ((abs(endX - startX) == 1) && (endY == startY + 1)
-							&& positionList.at(movePos) == black); // Capturing move
+							&& positionList.at(movePos) == black);
 					}
 				}
 				else {
@@ -269,7 +341,7 @@ private:
 					}
 					else {
 						valid = ((abs(endX - startX) == 1) && (endY == startY - 1)
-							&& positionList.at(movePos) == white); // Capturing move
+							&& positionList.at(movePos) == white);
 					}
 				}
 				break;
@@ -314,7 +386,7 @@ private:
 					}
 					else {
 						valid = ((abs(endX - startX) == 1) && (endY == startY + 1)
-							&& positionList.at(movePos) == black); // Capturing move
+							&& positionList.at(movePos) == black);
 					}
 				}
 				else {
@@ -325,7 +397,7 @@ private:
 					}
 					else {
 						valid = ((abs(endX - startX) == 1) && (endY == startY - 1)
-							&& positionList.at(movePos) == white); // Capturing move
+							&& positionList.at(movePos) == white);
 					}
 				}
 				break;
@@ -334,13 +406,9 @@ private:
 			valid = (color == positionList.at(movePos)) ? false : valid;
 
 			if (skipThreatCheck) {
-				if ((whiteTurn && color == white) || !whiteTurn && color == black) {
+				if ((whiteTurn && color == white) || (!whiteTurn && color == black)) {
 					valid = false;
 				}
-				else {
-					valid == true;
-				}
-				
 			}
 			else {
 				valid = (simulateMove(piece, color, selectedPos, movePos, whiteKingPos, blackKingPos, whiteThreat, blackThreat, positionList)) ? valid : false;
@@ -370,7 +438,63 @@ private:
 		}
 		return moveCount;
 	}
+
 public:
+	void clearConsole() {
+#ifdef _WIN32
+		system("cls");
+#else
+		wcout << L"\033[2J\033[1;1H" << flush;
+#endif
+	}
+
+#ifndef _WIN32
+	int readLinuxKey() {
+		struct termios oldt, newt;
+		tcgetattr(STDIN_FILENO, &oldt);
+		newt = oldt;
+		newt.c_lflag &= ~(ICANON | ECHO);
+		tcsetattr(STDIN_FILENO, TCSANOW, &newt);
+
+		unsigned char ch = 0;
+		if (read(STDIN_FILENO, &ch, 1) <= 0) {
+			tcsetattr(STDIN_FILENO, TCSANOW, &oldt);
+			return KEY_NONE;
+		}
+
+		int result = KEY_NONE;
+		if (ch == '\033') {
+			newt.c_cc[VMIN] = 0;
+			newt.c_cc[VTIME] = 1; // 100ms timeout to distinguish ESC from Arrow sequences
+			tcsetattr(STDIN_FILENO, TCSANOW, &newt);
+
+			unsigned char seq[2] = { 0, 0 };
+			int n = read(STDIN_FILENO, &seq[0], 1);
+			if (n == 1 && seq[0] == '[') {
+				if (read(STDIN_FILENO, &seq[1], 1) == 1) {
+					switch (seq[1]) {
+					case 'A': result = KEY_UP;    break;
+					case 'B': result = KEY_DOWN;  break;
+					case 'C': result = KEY_RIGHT; break;
+					case 'D': result = KEY_LEFT;  break;
+					}
+				}
+			}
+			else {
+				result = KEY_ESC;
+			}
+		}
+		else if (ch == ' ') {
+			result = KEY_SPACE;
+		}
+		else if (ch == '\n' || ch == '\r') {
+			result = KEY_ENTER;
+		}
+
+		tcsetattr(STDIN_FILENO, TCSANOW, &oldt);
+		return result;
+	}
+#endif
 
 	board() {
 		boardWidth = 8;
@@ -383,8 +507,10 @@ public:
 		whiteCap = L"";
 		tileVec.resize(boardWidth * boardHeight);
 		piecePositions.resize(boardWidth * boardHeight, teamless);
+#ifdef _WIN32
 		console_color = GetStdHandle(STD_OUTPUT_HANDLE);
 		_setmode(_fileno(stdout), _O_U16TEXT);
+#endif
 		ShowConsoleCursor(false);
 	}
 
@@ -394,6 +520,8 @@ public:
 		whiteTurn = true;
 		blackThreat.clear();
 		whiteThreat.clear();
+		whitePosList.clear();
+		blackPosList.clear();
 		piecePositions.clear();
 		piecePositions.resize(boardWidth * boardHeight, teamless);
 		tileVec.clear();
@@ -450,95 +578,98 @@ public:
 		blackKingPos = 60;
 		updateThreat();
 	}
+
 	void printBoard() {
-		HANDLE console_color = GetStdHandle(STD_OUTPUT_HANDLE);
+#ifdef _WIN32
 		_setmode(_fileno(stdout), _O_U16TEXT);
+#endif
 		int tileColor = WHITE_BACKGROUND;
 		int tileIterator = 0;
-		wstring currentTurn =(whiteTurn) ? L"White" : L"Black";
-		SetConsoleTextAttribute(console_color, WHITE_BACKGROUND);
-		wcout << "   A     B     C     D     E     F     G     H      " << endl;
-		SetConsoleTextAttribute(console_color, BLACK_BACKGROUND);
-		wcout << "                                                  ";
-		SetConsoleTextAttribute(console_color, WHITE_BACKGROUND);
-		wcout << "  " << endl;
+		wstring currentTurn = (whiteTurn) ? L"White" : L"Black";
+		setColor(WHITE_BACKGROUND);
+		wcout << L"   A     B     C     D     E     F     G     H      " << endl;
+		setColor(BLACK_BACKGROUND);
+		wcout << L"                                                  ";
+		setColor(WHITE_BACKGROUND);
+		wcout << L"  " << endl;
 		for (int row = 0; row <= 7; row++) {
 			for (int tileHeight = 0; tileHeight < 3; ++tileHeight) {
 				for (int col = 0; col <= 7; col++) {
 					for (int tileWidth = 0; tileWidth < 6; ++tileWidth) {
 						int cursorColor = (pieceSelected) ? BACKGROUND_RED : BACKGROUND_BLUE;
 						if (tileIterator == cursor.getCursorPos() && tileWidth == 2 && tileHeight == 1) {
-							SetConsoleTextAttribute(console_color, cursorColor);
+							setColor(cursorColor);
 						}
-						else if (pieceSelected && tileWidth == 2 && tileHeight == 1){
+						else if (pieceSelected && tileWidth == 2 && tileHeight == 1) {
 							Type type = tileVec.at(selectedPos).getType();
 							Team team = tileVec.at(selectedPos).getTeam();
-							bool contMove = tileVec.at(selectedPos).contMove();
-							bool validMove = false;
 							if (isValidMove(type, team, selectedPos, tileIterator, piecePositions, whiteKingPos, blackKingPos, whiteThreat, blackThreat, false)) {
-								SetConsoleTextAttribute(console_color, BACKGROUND_GREEN | BACKGROUND_RED);
+#ifdef _WIN32
+								setColor(BACKGROUND_GREEN | BACKGROUND_RED);
+#else
+								setColor(VALID_MOVE_COLOR);
+#endif
 							}
 						}
 						if (tileWidth == 2 && tileHeight == 1) {
 							wcout << tileVec.at(tileIterator).showTile();
-							
 						}
 						else {
-							if (tileWidth == 3 && tileHeight == 1 && tileIterator != 64 && tileVec.at(tileIterator).showTile() == BLACK_PAWN_CHAR) {
-								// black pawn is an extra character in width. Doing nothing here to correct for that.
+							if (false && tileWidth == 3 && tileHeight == 1 && tileIterator != 64 && tileVec.at(tileIterator).showTile() == BLACK_PAWN_CHAR) {
+								// black pawn width adjustment
+								// using white pawn instead. adjustment unecessary
 							}
 							else {
-								wcout << ' ';
+								wcout << L' ';
 							}
 						}
 						if (tileWidth == 3 && tileHeight == 1) {
-							SetConsoleTextAttribute(console_color, tileColor);
+							setColor(tileColor);
 						}
 						if (tileWidth == 5 && tileHeight == 1) {
 							++tileIterator;
 						}
 					}
 					tileColor = (tileColor == WHITE_BACKGROUND) ? GREY_BACKGROUND : WHITE_BACKGROUND;
-					SetConsoleTextAttribute(console_color, tileColor);
+					setColor(tileColor);
 				}
-				SetConsoleTextAttribute(console_color, BLACK_BACKGROUND);
-				wcout << "  ";
+				setColor(BLACK_BACKGROUND);
+				wcout << L"  ";
 				if (tileHeight == 1) {
-					SetConsoleTextAttribute(console_color, WHITE_BACKGROUND);
-					wcout << " " << row + 1;
+					setColor(WHITE_BACKGROUND);
+					wcout << L" " << row + 1;
 				}
 				else {
-					SetConsoleTextAttribute(console_color, WHITE_BACKGROUND);
-					wcout << "  ";
+					setColor(WHITE_BACKGROUND);
+					wcout << L"  ";
 				}
 				wcout << endl;
-				SetConsoleTextAttribute(console_color, tileColor);
-
+				setColor(tileColor);
 			}
 			tileColor = (tileColor == WHITE_BACKGROUND) ? GREY_BACKGROUND : WHITE_BACKGROUND;
-			SetConsoleTextAttribute(console_color, tileColor);
+			setColor(tileColor);
 		}
-		SetConsoleTextAttribute(console_color, BLACK_BACKGROUND);
-		wcout << "Current turn: " << currentTurn << endl;
-		wcout << "WHITE captured: " << whiteCap;
-		wcout << endl;
-		wcout << "BLACK captured: " << blackCap << endl << endl;
+		setColor(BLACK_BACKGROUND);
+		wcout << L"Current turn: " << currentTurn << endl;
+		wcout << L"WHITE captured: " << whiteCap << endl;
+		wcout << L"BLACK captured: " << blackCap << endl << endl;
 		if (whiteTurn && isKingThreatened(whiteKingPos, blackKingPos, white, blackThreat)) {
-			wcout << "White Team is in CHECK" << endl;
-		}else
-		if (!whiteTurn && isKingThreatened(whiteKingPos, blackKingPos, black, whiteThreat)) {
-			wcout << "Black Team is in CHECK" << endl;
+			wcout << L"White Team is in CHECK" << endl;
+		}
+		else if (!whiteTurn && isKingThreatened(whiteKingPos, blackKingPos, black, whiteThreat)) {
+			wcout << L"Black Team is in CHECK" << endl;
 		}
 		else {
-			wcout << "                      " << endl;
+			wcout << L"                      " << endl;
 		}
 		if (lastMoveStart != lastMoveEnd) {
-			wcout << "Previous move: " << convertTypeToString(lastPiece, tileVec.at(lastMoveEnd).getTeam())
-				<< " at " << convertPosToString(lastMoveStart) << " to " << convertPosToString(lastMoveEnd) << "         " << endl;
+			wcout << L"Previous move: " << convertTypeToString(lastPiece, tileVec.at(lastMoveEnd).getTeam())
+				<< L" at " << convertPosToString(lastMoveStart) << L" to " << convertPosToString(lastMoveEnd) << L"         " << endl;
 		}
 		else {
-			wcout << "Previous move: " << endl;
+			wcout << L"Previous move: " << endl;
 		}
+		wcout << flush;
 	}
 
 	void move_down() {
@@ -562,7 +693,7 @@ public:
 		}
 	}
 	void selectPiece() {
-		Team activeTeam =(whiteTurn) ? white : black;
+		Team activeTeam = (whiteTurn) ? white : black;
 		int currentPos = cursor.getCursorPos();
 		if (!pieceSelected) {
 			if (tileVec.at(currentPos).getTeam() == activeTeam) {
@@ -616,76 +747,84 @@ public:
 	}
 
 	bool checkGameOver() {
-		bool gameOver = false;
-		Team currentTeam =(whiteTurn) ? white : black;
-		vector<int> threatenedTiles = (whiteTurn) ? blackThreat : whiteThreat;
-		gameOver = (countTeamMoves() < 1);
-		return gameOver;
+		return (countTeamMoves() < 1);
 	}
 	void displayWinner() {
 		if (!whiteTurn && isKingThreatened(whiteKingPos, blackKingPos, black, whiteThreat)) {
-			wcout << "CHECKMATE" << endl
-				<< "White Team Wins" << endl;
+			wcout << L"CHECKMATE" << endl
+				<< L"White Team Wins" << endl;
 		}
 		else if (whiteTurn && isKingThreatened(whiteKingPos, blackKingPos, white, blackThreat)) {
-			wcout << "CHECKMATE" << endl
-				<< "Black Team Wins" << endl;
+			wcout << L"CHECKMATE" << endl
+				<< L"Black Team Wins" << endl;
 		}
 		else {
-			wcout << "STALEMATE" << endl
-				<< "Player has no possible moves." << endl;
+			wcout << L"STALEMATE" << endl
+				<< L"Player has no possible moves." << endl;
 		}
-		wcout << "Press anything to return to the main menu" << endl;
+		wcout << L"Press anything to return to the main menu" << endl << flush;
+#ifdef _WIN32
 		system("pause>nul");
+#else
+		readLinuxKey();
+#endif
 	}
 
 	void printBanner() {
+#ifdef _WIN32
 		HANDLE hConsole = GetStdHandle(STD_OUTPUT_HANDLE);
-
 		CONSOLE_SCREEN_BUFFER_INFO consoleInfo;
 		GetConsoleScreenBufferInfo(hConsole, &consoleInfo);
 		WORD saved_attributes = consoleInfo.wAttributes;
-
-		int consoleWidth = consoleInfo.dwSize.X;
-
-		SetConsoleTextAttribute(hConsole, BACKGROUND_BLUE | FOREGROUND_RED | FOREGROUND_GREEN | FOREGROUND_BLUE | FOREGROUND_INTENSITY);                    
-		wcout << "---------------------------------------------------" << endl
-			  << "                                                   " << endl;
-		wcout << BLACK_PAWN_CHAR << BLACK_ROOK_CHAR << " " << BLACK_KNIGHT_CHAR << " " 
-			  << BLACK_BISHOP_CHAR << " " << BLACK_QUEEN_CHAR << " " << BLACK_KING_CHAR << " "
-			  << " WELCOME TO THE CHESS GAME "
-			  << WHITE_KING_CHAR << " " << WHITE_QUEEN_CHAR << " " << WHITE_BISHOP_CHAR << " " 
-			  << WHITE_KNIGHT_CHAR << " " << WHITE_ROOK_CHAR << " " << WHITE_PAWN_CHAR << " " << endl;
-		wcout << "                                                   " << endl
-		      << "---------------------------------------------------" << endl;
+		SetConsoleTextAttribute(hConsole, BACKGROUND_BLUE | FOREGROUND_RED | FOREGROUND_GREEN | FOREGROUND_BLUE | FOREGROUND_INTENSITY);
+#else
+		setColor(BANNER_COLOR);
+#endif
+		wcout << L"---------------------------------------------------" << endl
+			  << L"                                                   " << endl;
+		wcout << BLACK_PAWN_CHAR << L" " << BLACK_ROOK_CHAR << L" " << BLACK_KNIGHT_CHAR << L" " 
+			  << BLACK_BISHOP_CHAR << L" " << BLACK_QUEEN_CHAR << L" " << BLACK_KING_CHAR << L" "
+			  << L" WELCOME TO THE CHESS GAME "
+			  << WHITE_KING_CHAR << L" " << WHITE_QUEEN_CHAR << L" " << WHITE_BISHOP_CHAR << L" " 
+			  << WHITE_KNIGHT_CHAR << L" " << WHITE_ROOK_CHAR << L" " << WHITE_PAWN_CHAR << L" " << endl;
+		wcout << L"                                                   " << endl
+		      << L"---------------------------------------------------" << endl;
+#ifdef _WIN32
 		SetConsoleTextAttribute(hConsole, saved_attributes);
+#else
+		setColor(MENU_NORMAL_COLOR);
+#endif
 		wcout << endl;
 	}
-	void displayMenu(const vector<wstring>& menu, const int& selection) { // displays menu options, highlights current selection
-		HANDLE console_color = GetStdHandle(STD_OUTPUT_HANDLE);
+	void displayMenu(const vector<wstring>& menu, const int& selection) {
 		for (int i = 0; i < menu.size(); ++i) {
-
 			if (selection == i) {
-				SetConsoleTextAttribute(console_color, 23);
+#ifdef _WIN32
+				setColor(23);
 				wcout << setw(10 + menu.at(i).size()) << setfill(L' ') << right << menu.at(i) << endl;
-				SetConsoleTextAttribute(console_color, 15);
+				setColor(15);
+#else
+				setColor(MENU_SELECT_COLOR);
+				wcout << setw(10 + menu.at(i).size()) << setfill(L' ') << right << menu.at(i) << endl;
+				setColor(MENU_NORMAL_COLOR);
+#endif
 			}
 			else {
 				wcout << setw(10 + menu.at(i).size()) << setfill(L' ') << right << menu.at(i) << endl;
 			}
-
 		}
-		wcout << endl << " Press enter to select" << endl << endl;
+		wcout << endl << L" Press enter to select" << endl << endl << flush;
 	}
-	int selectMenu(const vector<wstring>& menuList) { // keeps track of user input for menu
+	int selectMenu(const vector<wstring>& menuList) {
 		int menuSelection = 1;
 		bool running = true;
-		system("cls");
+		clearConsole();
 		while (running) {
-			gotoxy(0, 0); // prevent flickering while navigating menu
+			gotoxy(0, 0);
 			printBanner();
 			displayMenu(menuList, menuSelection);
-			system("pause>nul"); //wait for key
+#ifdef _WIN32
+			system("pause>nul");
 			if (GetAsyncKeyState(VK_DOWN) & 0x8000) {
 				menuSelection == menuList.size() - 1 ? menuSelection : menuSelection++;
 			}
@@ -695,26 +834,38 @@ public:
 			if (GetAsyncKeyState(VK_RETURN) & 0x8000) {
 				running = false;
 			}
+#else
+			int key = readLinuxKey();
+			if (key == KEY_DOWN) {
+				if (menuSelection < static_cast<int>(menuList.size()) - 1) menuSelection++;
+			}
+			else if (key == KEY_UP) {
+				if (menuSelection > 1) menuSelection--;
+			}
+			else if (key == KEY_ENTER) {
+				running = false;
+			}
+#endif
 		}
 		return menuSelection;
 	}
 	bool mainMenu() {
 		bool continueMenu = true;
 		bool startGame = true;
-		vector <wstring> menuVec{ L"MAIN MENU", L"Start Game", L"Exit" };
+		vector<wstring> menuVec{ L"MAIN MENU", L"Start Game", L"Exit" };
 		while (continueMenu) {
 			switch (selectMenu(menuVec)) {
 			case 1:
-				wcout << "Starting a new game..." << endl;
+				wcout << L"Starting a new game..." << endl;
 				continueMenu = false;
 				break;
 			case 2:
-				wcout << "Exiting game." << endl;
+				wcout << L"Exiting game." << endl;
 				continueMenu = false;
 				startGame = false;
 				break;
 			default:
-				wcout << "Invalid selection, please try again." << endl;
+				wcout << L"Invalid selection, please try again." << endl;
 				break;
 			}
 		}
@@ -723,7 +874,7 @@ public:
 
 	void updateDisplay()
 	{
-		ShowConsoleCursor(false); // rehides cursor if window is resized
+		ShowConsoleCursor(false);
 		gotoxy(0, 0);
 		printBoard();
 	}
